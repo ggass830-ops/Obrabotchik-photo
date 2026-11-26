@@ -30,7 +30,6 @@ def process(src, out_dir, width, fmt, mark):
 
 
 def set_lines(lines):
-    """Полностью заменяет содержимое списка."""
     listbox.configure(state="normal")
     listbox.delete("1.0", "end")
     for line in lines:
@@ -91,7 +90,7 @@ def run():
     info.configure(text=f"Обработано: {ok} из {len(files)}. Копии в папке «обработано»")
 
 
-ctk.set_appearance_mode("dark")  # "light" / "system"
+ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
 app = ctk.CTk()
