@@ -21,4 +21,4 @@ python v1.1/photo_processor.py
 - `v1.0/photo_processor.py` — первая версия
 - `v1.1/photo_processor.py` — исправленная версия
 - `REPORT.md` — отчёт (тест-кейсы, дефекты, руководство)
-- `docs/screenshot.png` — скриншот интерфейса
+- `screenshot.png` — скриншот интерфейса
