@@ -2,10 +2,12 @@ from __future__ import annotations
 import os, subprocess, sys
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 EXT = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 FORMATS = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+POS = {"Справа снизу": (1, 1), "Слева снизу": (0, 1), "Справа сверху": (1, 0), "Слева сверху": (0, 0), "По центру": (0.5, 0.5)}
+FILTERS = ["Без фильтра", "Чёрно-белый", "Сепия", "Резкость"]
 FONTS = ("arial.ttf", "DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
 
@@ -16,7 +18,16 @@ def get_font(size):
     try: return ImageFont.load_default(size)
     except TypeError: return ImageFont.load_default()
 
-def add_mark(img, mark):
+def edit(img, filt, angle):
+    if filt in ("Чёрно-белый", "Сепия"):
+        gray = ImageOps.grayscale(img)
+        color = gray if filt == "Чёрно-белый" else ImageOps.colorize(gray, "#2b1a0a", "#fff0d0")
+        alpha = img.getchannel("A")
+        img = color.convert("RGBA"); img.putalpha(alpha)
+    elif filt == "Резкость": img = img.filter(ImageFilter.SHARPEN)
+    return img.rotate(-angle, expand=True) if angle else img
+
+def add_mark(img, mark, pos):
     text = mark.replace("\n", " ").strip()
     if not text: return img
     base, layer = img.convert("RGBA"), Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -29,21 +40,24 @@ def add_mark(img, mark):
         font = get_font(size)
         l, t, r, b = draw.textbbox((0, 0), text, font=font)
     w, h, tw, th = base.width, base.height, r - l, b - t
-    x, y = max(2 - l, w - tw - pad - l), max(2 - t, h - th - pad - t)
+    kx, ky = POS[pos]
+    x = max(2 - l, round(pad + (w - tw - 2 * pad) * kx) - l)
+    y = max(2 - t, round(pad + (h - th - 2 * pad) * ky) - t)
     fill, sh = (255, 255, 255, 217), (0, 0, 0, 144)
     d = max(1, size // 28)
     draw.text((x + d, y + d), text, font=font, fill=sh)
     draw.text((x, y), text, font=font, fill=fill)
     return Image.alpha_composite(base, layer)
 
-def process(src, dst, width, fmt, mark):
+def process(src, dst, width, fmt, mark, pos, filt, angle, quality):
     old_b = os.path.getsize(src)
     with Image.open(src) as raw: img = ImageOps.exif_transpose(raw).convert("RGBA")
     old = img.size
+    img = edit(img, filt, angle)
     if width: img = img.resize((width, max(1, round(img.height * width / img.width))), LANCZOS)
-    if mark: img = add_mark(img, mark)
+    if mark: img = add_mark(img, mark, pos)
     if fmt == "JPEG": img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img).convert("RGB")
-    img.save(dst, fmt) if fmt == "PNG" else img.save(dst, fmt, quality=90)
+    img.save(dst, fmt) if fmt == "PNG" else img.save(dst, fmt, quality=quality)
     return old, img.size, old_b, os.path.getsize(dst)
 
 def open_path(path):
@@ -58,6 +72,8 @@ class App(ctk.CTk):
         self.out_dir = ""; self.sel = self.prev_id = None
         self.files, self.refs = [], {}
         self.vw, self.vmark, self.vfmt = ctk.StringVar(), ctk.StringVar(), ctk.StringVar(value="JPEG")
+        self.vpos, self.vfilt = ctk.StringVar(value="Справа снизу"), ctk.StringVar(value=FILTERS[0])
+        self.vrot, self.vpref = ctk.StringVar(value="0°"), ctk.StringVar()
         self.vmark.trace_add("write", lambda *_: self.sched())
         top = ctk.CTkFrame(self, fg_color="transparent"); top.pack(fill="x", padx=12, pady=(8, 2))
         ctk.CTkLabel(top, text="Пакетный обработчик фото v1.2", font=ctk.CTkFont(size=17, weight="bold")).pack(side="left")
@@ -79,9 +95,20 @@ class App(ctk.CTk):
         ctk.CTkOptionMenu(cfg, width=84, values=list(FORMATS), variable=self.vfmt, command=lambda _: self.sched()).grid(row=0, column=3, sticky="w")
         ctk.CTkLabel(cfg, text="Знак:").grid(row=1, column=0, padx=(8, 4), pady=(0, 6))
         ctk.CTkEntry(cfg, textvariable=self.vmark, placeholder_text="Текст водяного знака").grid(row=1, column=1, columnspan=3, padx=(0, 8), pady=(0, 6), sticky="ew")
+        ctk.CTkLabel(cfg, text="Фильтр:").grid(row=2, column=0, padx=(8, 4), pady=(0, 6))
+        ctk.CTkOptionMenu(cfg, width=120, values=FILTERS, variable=self.vfilt, command=lambda _: self.sched()).grid(row=2, column=1, pady=(0, 6))
+        ctk.CTkLabel(cfg, text="Поворот:").grid(row=2, column=2, padx=(10, 4), pady=(0, 6))
+        ctk.CTkOptionMenu(cfg, width=84, values=["0°", "90°", "180°", "270°"], variable=self.vrot, command=lambda _: self.sched()).grid(row=2, column=3, sticky="w", pady=(0, 6))
+        ctk.CTkLabel(cfg, text="Префикс:").grid(row=3, column=0, padx=(8, 4), pady=(0, 6))
+        ctk.CTkEntry(cfg, width=120, textvariable=self.vpref).grid(row=3, column=1, pady=(0, 6))
+        self.l_q = ctk.CTkLabel(cfg, text="Качество: 90%"); self.l_q.grid(row=3, column=2, padx=(10, 4), pady=(0, 6))
+        self.sl_q = ctk.CTkSlider(cfg, from_=10, to=100, command=lambda v: self.l_q.configure(text=f"Качество: {round(v)}%"))
+        self.sl_q.set(90); self.sl_q.grid(row=3, column=3, padx=(0, 8), pady=(0, 6), sticky="ew")
         t2.grid_rowconfigure(0, weight=1); t2.grid_columnconfigure(1, weight=1)
         wc = ctk.CTkFrame(t2); wc.grid(row=0, column=0, padx=(4, 8), pady=6, sticky="ns")
         ctk.CTkLabel(wc, text="Текст:").pack(anchor="w", padx=10, pady=(10, 2)); ctk.CTkEntry(wc, width=190, textvariable=self.vmark).pack(padx=10, pady=(0, 10))
+        ctk.CTkLabel(wc, text="Позиция:").pack(anchor="w", padx=10)
+        ctk.CTkOptionMenu(wc, width=190, values=list(POS), variable=self.vpos, command=lambda _: self.sched()).pack(padx=10, pady=(0, 10))
         pb2 = ctk.CTkFrame(t2); pb2.grid(row=0, column=1, padx=(0, 4), pady=6, sticky="nsew")
         self.p2_img, self.p2_txt = ctk.CTkLabel(pb2, text=""), ctk.CTkLabel(pb2, text="Выберите фото во вкладке «Обработка»", text_color="gray"); self.p2_txt.pack(expand=True)
         rb = ctk.CTkFrame(t3, fg_color="transparent"); rb.pack(fill="x", padx=4, pady=4)
@@ -129,7 +156,8 @@ class App(ctk.CTk):
         try:
             with Image.open(self.sel) as raw: im = ImageOps.exif_transpose(raw).convert("RGBA")
             orig = im.size; im.thumbnail((440, 300), LANCZOS)
-            if self.vmark.get().strip(): im = add_mark(im, self.vmark.get())
+            im = edit(im, self.vfilt.get(), int(self.vrot.get()[:-1]))
+            if self.vmark.get().strip(): im = add_mark(im, self.vmark.get(), self.vpos.get())
             if self.vfmt.get() == "JPEG": im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")
         except Exception as e: return self.show_msg(f"Ошибка ({type(e).__name__})")
         for k, il, tl, (mw, mh) in (("p1", self.p1_img, self.p1_txt, (320, 210)), ("p2", self.p2_img, self.p2_txt, (440, 300))):
@@ -148,18 +176,21 @@ class App(ctk.CTk):
         if not self.files: return messagebox.showwarning("Ошибка", "Сначала выберите папку с фото")
         w = self.vw.get().strip()
         if w and not (w.isascii() and w.isdigit() and 0 < int(w) <= 10000): return messagebox.showwarning("Ошибка", "Ширина: целое число от 1 до 10000 или пусто")
+        prefix = self.vpref.get().strip()
+        if any(c in prefix for c in '\\/:*?"<>|'): return messagebox.showwarning("Ошибка", "Префикс содержит недопустимые символы")
         try: os.makedirs(self.out_dir, exist_ok=True)
         except OSError: return messagebox.showerror("Ошибка", "Не удалось создать папку для копий")
         width, fmt, mark = int(w) if w else None, self.vfmt.get(), self.vmark.get().strip()
+        opts = (self.vpos.get(), self.vfilt.get(), int(self.vrot.get()[:-1]), round(self.sl_q.get()))
         used, ok, total = set(), 0, len(self.files)
         self.set_log(); self.prog.set(0); self.b_run.configure(state="disabled")
         for i, (src, _lbl) in enumerate(self.files, 1):
-            stem, ext = os.path.splitext(os.path.basename(src))[0], FORMATS[fmt]
+            stem, ext = prefix + os.path.splitext(os.path.basename(src))[0], FORMATS[fmt]
             name, n = stem + ext, 1
             while name.lower() in used: name, n = f"{stem}_{n}{ext}", n + 1
             used.add(name.lower())
             try:
-                old, new, ob, nb = process(src, os.path.join(self.out_dir, name), width, fmt, mark)
+                old, new, ob, nb = process(src, os.path.join(self.out_dir, name), width, fmt, mark, *opts)
                 line, ok = f"OK  {os.path.basename(src)} -> {name} | {old[0]}x{old[1]} -> {new[0]}x{new[1]} | {ob//1024}->{nb//1024} КБ", ok + 1
             except Exception as e: line = f"ОШИБКА  {os.path.basename(src)} ({type(e).__name__})"
             self.set_log(line); self.prog.set(i / total); self.update_idletasks()
