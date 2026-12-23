@@ -1,4 +1,3 @@
-from __future__ import annotations
 import os, subprocess, sys
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
